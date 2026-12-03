@@ -70,11 +70,22 @@ RULE = {"metric": 'reference_holdout_accuracy', "operator": '>=', "threshold": 0
         "success_action": 'release_bronze_listening_sessions', "fallback_action": 'remeasure_bell_reference_profiles'}
 
 
-def handoff(result):
+def handoff(result, dual_striker=None):
     value = result["metrics"][RULE["metric"]]
-    eligible = value >= RULE["threshold"]
+    metric_eligible = value >= RULE["threshold"]
+    # 双锤倒谱差校正后，整件（两锤）都留出余量过原始门槛才允许交班。
+    bells_cleared = bool(dual_striker and dual_striker["all_cleared"])
+    eligible = metric_eligible and bells_cleared
+    disagreement = set(dual_striker["disagreement_bells"]) if dual_striker else set()
+    review_ids = [
+        row["id"] for row in result["records"]
+        if row["review"] or (dual_striker is not None and row.get("bell") in disagreement)
+    ]
     return {
         **RULE, "observed": value, "eligible": eligible,
+        "metric_gate_met": metric_eligible,
+        "dual_striker_bells_cleared": bells_cleared,
+        "handoff_limit": dual_striker["handoff_limit"] if dual_striker else None,
         "action": RULE["success_action"] if eligible else RULE["fallback_action"],
-        "review_ids": [row["id"] for row in result["records"] if row["review"]],
+        "review_ids": review_ids,
     }

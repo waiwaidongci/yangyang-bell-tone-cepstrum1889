@@ -28,7 +28,7 @@ curl --fail http://127.0.0.1:18323/api/workflow
 2. 值班员通过 `GET /api/bronze-replica-chime-windows` 定位 `qianzhou-bronze-chime-c11.json`。自有批次通过 `POST /api/bronze-replica-chime-windows` 以名称和 JSON 行导入。
 3. 通过 `POST /api/runs` 提交 `dataset_id` 及可选 `parameters`。重复请求复用 `Idempotency-Key`。
 4. 运行从 `queued` 进入 `running`，最终保存 `succeeded` 或 `failed`。使用 `GET /api/runs/{id}` 获取结果。该结果的 `handoff.review_ids` 列出待复核项。
-5. 审核员检查 实倒谱短窗特征 指标 `reference_holdout_accuracy`。门槛为 ≥ 0.85，低质量输出只能拒绝。
+5. 审核员检查 实倒谱短窗特征 指标 `reference_holdout_accuracy`。门槛为 ≥ 0.85，低质量输出只能拒绝。此外双锤倒谱差校正后整件还须两锤都留出余量过原门槛（见下文换锤校正）。
 6. 审核员向 `PUT /api/runs/{id}/review` 写入 `approve` 或 `reject` 及说明。
 7. 下游从 `GET /api/runs/{id}/release` 取带输入 SHA-256 的发布清单，并从同前缀的 `release.csv` 获取观测级或特征级交付。
 
@@ -46,6 +46,20 @@ curl --fail http://127.0.0.1:18323/api/auth/login \
 
 审批通过后，`GET /api/runs/{id}/release/bell-listening-cards?capacity=5` 生成本班次计划。
 容量接受 0–500 的整数。容量为 0 时交接项为空，同时保留本批的需求摘要。下游可用返回的输入 SHA-256 定位源批次。
+
+## 换锤双锤校正与成对复听
+
+换锤后同一件复制铃可能一锤判走音、一锤判正常。运行完成后按以下口径处理：
+
+1. `GET /api/runs/{id}/correction` 回读双锤初判：用同件参考铃两锤倒谱差估计各款型锤头偏置（两锤偏置互为相反数、款型内零均值），把偏置从复制件倒谱中扣除后重算距离。原始倒谱、原始距离与两锤初判均保留。
+2. 整件留出过原门槛才交班：每件铃两锤校正后距离都必须压到 `handoff_limit`（原门槛 0.34 减余量 0.02）以内，弱音铃直接不通过。任一铃未通过时 `handoff.eligible=false`，审核员只能拒绝并安排重测。
+3. 校正后仍有分歧（含弱音重录）的铃在 `GET /api/runs/{id}/release/listening-plan?capacity=N` 成对排班：每场最多两件同款同锤的铃；按严重度（弱音优先、其次校正距离）排序，容量内优先让整件铃两侧场次都落实，放不下的整件进入等待，不留单侧孤儿。
+4. 接单看板（补场与新对并发，按确认先后）：
+   - `POST /api/runs/{id}/listening/orders` 接一个新对，一件铃两锤两侧两场都落实才接单，返回单调确认序号。
+   - `PUT /api/runs/{id}/listening/sessions/{session_id}/record` 记录一侧实听结论（`normal`/`off_tune`/`re_record`），同场只能记一次。
+   - `POST /api/runs/{id}/listening/sessions/{session_id}/withdraw` 临时撤场：已实听一侧照记，系统自动开补场单先补缺失侧（`replaces` 指向原场次），其它已接场次照旧；补场单同样按确认序号排队。
+   - `GET /api/runs/{id}/listening/board` 回读统一确认队列、场次状态与全部实听记录；`GET /api/runs/{id}/listening/bells/{bell}` 回读单件铃的两锤初判和实听历史。
+   - 确认序号在每个运行内由数据库事务咨询锁串行化，补场单与新对单并发时严格按确认先后算。
 
 在采样率 3200 Hz 的校准短窗内录下 32 个幅值点。先移除直流和统一 RMS，乘积谱幅底设为最大幅的 0.0001，然后对幅谱取自然对数和逆实 FFT 得到实倒谱。直流倒谱项丢弃，保留一到指定上限的项，移除录音增益影响。用每型参考铃的非留出整件录音定义向量中心，给另一件参考铃所有录音对照最近中心。录音过弱时不强行生成倒谱。复制件距离应供比对音色提示，异常不由本系统替代听音判定。
 
@@ -100,7 +114,7 @@ curl --fail http://127.0.0.1:18323/api/auth/login \
 
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
+- `backend/src/domain/` 定义观测、算法、双锤校正、成对复听调度、订单看板、复核门槛和样本。
 - `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
 - `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。

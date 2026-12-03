@@ -17,3 +17,14 @@ class RunState(StrEnum):
 class Verdict(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
+
+
+class ListeningVerdict(StrEnum):
+    NORMAL = "normal"
+    OFF_TUNE = "off_tune"
+    RE_RECORD = "re_record"
+
+
+class ListeningOrderKind(StrEnum):
+    NEW_PAIR = "new_pair"
+    MAKEUP = "makeup"

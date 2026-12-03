@@ -49,6 +49,7 @@ def evaluate(rows, params):
             reason = "reference_match"
         records.append({
             "id": row["id"], "profile": row["profile"], "bell": row["bell"], "striker": row["striker"],
+            "reading_kind": row["reading_kind"],
             "cepstrum_c1": coefficient, "cepstral_vector": vector, "closest_profile": closest,
             "reference_distance": round(gap, 8) if gap is not None else None, "rms": round(rms, 8),
             "reason": reason, "review": bool(row["reading_kind"] == "replica" and reason != "reference_match"),

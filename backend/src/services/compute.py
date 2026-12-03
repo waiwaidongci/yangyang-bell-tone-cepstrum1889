@@ -2,7 +2,7 @@ import json
 import logging
 
 from src.database import pool
-from src.domain import algorithm, contract
+from src.domain import algorithm, contract, correction
 from src.domain.contract import Parameters
 from src.models import audit, datasets, runs
 
@@ -24,12 +24,14 @@ def process_one():
         records = result["records"]
         if not records or any(set(record) != set(records[0]) for record in records):
             raise ValueError("Calculation returned inconsistent output rows.")
+        dual_striker = correction.calibrate(records)
         report = {
             "dataset_sha256": dataset["checksum"],
             "observations": dataset["row_count"],
             "metrics": result["metrics"],
             "diagnostics": result["diagnostics"],
-            "handoff": contract.handoff(result),
+            "handoff": contract.handoff(result, dual_striker),
+            "dual_striker_correction": dual_striker,
             "artifact": {"columns": list(records[0]), "records": records},
         }
         json.dumps(report, allow_nan=False)
